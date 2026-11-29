@@ -1,0 +1,672 @@
+---
+title: "M13 - Measurement Model Assessment with Case 31"
+subtitle: "Step 1 of the Two-Step Structural Equation Modeling Approach"
+author: "Grace Sen"
+date: today
+format:
+  html:
+    toc: true
+    toc-title: "Contents"
+    toc-depth: 3
+    number-sections: true
+    smooth-scroll: true
+    code-fold: true
+    code-summary: "Show R code"
+    embed-resources: true
+    theme: cosmo
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+## Purpose and Case Context
+
+This report evaluates the measurement model for Case 31, Employees Federal Credit Union (EFCU), before any structural relationships are tested. Following the two-step approach to structural equation modeling (SEM), the first step is to determine whether the proposed latent constructs are measured reliably and validly. A structural model should not be interpreted until its measurement model is acceptable.
+
+The proposed confirmatory factor analysis (CFA) contains two correlated latent constructs:
+
+1.  **Employee Proficiencies**, measured by Q3-Q6.
+2.  **Operational Effectiveness**, measured by Q9-Q12 and Q31-Q34.
+
+The analysis assesses model fit, standardized factor loadings, internal consistency, composite reliability, convergent validity, and discriminant validity. It also identifies any measurement problems that must be addressed before Step 2, the M15 structural-model assignment.
+
+## Learning Notes: CFA and Measurement Models
+
+Exploratory factor analysis asks how many factors may be present and which indicators belong to them. CFA instead begins with a theory-based measurement structure and evaluates whether the observed data are consistent with it. In a CFA diagram, rectangles represent observed survey items, ovals represent latent constructs, one-headed arrows represent factor loadings, and a curved two-headed arrow represents a covariance or correlation between constructs.
+
+The first loading for each factor is fixed to 1 by default in `lavaan`. This marker-variable method establishes the scale of each latent construct. The analysis focuses on the fully standardized solution (`Std.all`) so that the strengths of indicators can be compared on a common scale.
+
+The lecture criteria used in this report are:
+
+- CFI and TLI of at least .90 indicate acceptable fit; values near or above .95 indicate good fit.
+- RMSEA and SRMR should be small; values below .05 indicate close fit.
+- Standardized factor loadings below .50 are a concern.
+- Cronbach's alpha and composite reliability (CR) should generally be at least .70.
+- Average variance extracted (AVE) should generally be at least .50.
+- For discriminant validity, the square root of each construct's AVE should exceed the absolute correlation between the two constructs.
+
+These thresholds are guidelines rather than automatic decision rules. Statistical evidence is interpreted together with item wording and the theoretical meaning of each construct.
+
+## Data and Software
+
+The analysis uses the original Case 31 SPSS data file and performs all cleaning within this report. The following packages are required. If a package is missing, run the commented installation command once in the R Console before rendering.
+
+```{r}
+# Run once in the R Console if needed:
+# install.packages(c("haven", "dplyr", "tidyr", "purrr", "tibble",
+#                    "ggplot2", "lavaan", "psych", "knitr"))
+
+library(haven)
+library(dplyr)
+library(tidyr)
+library(purrr)
+library(tibble)
+library(ggplot2)
+library(lavaan)
+library(psych)
+library(knitr)
+```
+
+The code below accepts several likely file locations. For GitHub, place the data file in a folder named `data` and rename it `Case31_efcu.sav`. The original filename is also supported.
+
+```{r}
+candidate_paths <- c(
+  "data/Case31_efcu.sav",
+  "data/Case 31 Data_efcu_4(1).sav",
+  "Case31_efcu.sav",
+  "Case 31 Data_efcu_4(1).sav"
+)
+
+data_path <- candidate_paths[file.exists(candidate_paths)][1]
+
+if (is.na(data_path)) {
+  stop(
+    "Case 31 data file not found. Put the original .sav file in the data folder and rename it Case31_efcu.sav."
+  )
+}
+
+case31_raw <- read_sav(data_path)
+names(case31_raw) <- tolower(names(case31_raw))
+
+tibble(
+  File = data_path,
+  Respondents = nrow(case31_raw),
+  Variables = ncol(case31_raw)
+) |>
+  kable(caption = "Imported Case 31 data")
+```
+
+The selected variable names and imported R data types are displayed below to verify that the expected Case 31 fields are available before any recoding.
+
+```{r}
+source_cfa_variables <- c(
+  "q3", "q4", "q5", "q6", "q9", "q9_r", "q10", "q10_r",
+  "q11", "q12", "q31", "q32", "q33", "q34"
+)
+
+variable_inventory <- tibble(
+  Variable = names(case31_raw),
+  R_type = map_chr(case31_raw, ~ paste(class(.x), collapse = ", "))
+) |>
+  filter(Variable %in% source_cfa_variables)
+
+variable_inventory |>
+  kable(caption = "Names and data types of the imported CFA variables")
+```
+
+## Constructs, Indicators, and Coding
+
+The case questionnaire identifies the following indicators. Q3-Q6 and Q31-Q34 use a five-point agreement scale. Several operational indicators use different response scales, so their directions must be aligned before they are combined in a measurement model.
+
+| Construct | Indicator | Questionnaire content or role | Analysis direction |
+|----|----|----|----|
+| Employee Proficiencies | Q3-Q6 | Employee knowledge, courtesy, service, and related proficiency evaluations | Higher = more favorable |
+| Operational Effectiveness | Q9 | Frequency of receiving statements | Reversed so higher = more appropriate frequency in this sample |
+| Operational Effectiveness | Q10 | Overall evaluation from excellent to poor | Reversed so higher = better |
+| Operational Effectiveness | Q11 | Yes/no operational-service item | Recoded so higher = favorable response |
+| Operational Effectiveness | Q12 | Yes/no operational-service item; code 3 is no answer | Recoded so higher = favorable response; no answer = missing |
+| Operational Effectiveness | Q31-Q34 | Agreement items concerning EFCU operations | Higher = more favorable |
+
+### Recode and Missing-Value Decisions
+
+The original file already contains `q9_r` and `q10_r`. The report verifies those transformations and creates consistently named analysis variables. Q11 and Q12 are recoded from `1 = Yes, 2 = No` to `2 = Yes, 1 = No`. For Q12, `3 = No answer` is treated as missing rather than as a substantive response.
+
+```{r}
+required_vars <- c(
+  "q3", "q4", "q5", "q6", "q9", "q9_r", "q10", "q10_r",
+  "q11", "q12", "q31", "q32", "q33", "q34"
+)
+
+missing_vars <- setdiff(required_vars, names(case31_raw))
+if (length(missing_vars) > 0) {
+  stop("Required variables are missing: ", paste(missing_vars, collapse = ", "))
+}
+
+case31 <- case31_raw |>
+  transmute(
+    across(all_of(required_vars), as.numeric),
+    q9r = q9_r,
+    q10r = q10_r,
+    q11r = case_when(q11 == 1 ~ 2, q11 == 2 ~ 1, TRUE ~ NA_real_),
+    q12r = case_when(q12 == 1 ~ 2, q12 == 2 ~ 1, q12 == 3 ~ NA_real_, TRUE ~ NA_real_)
+  )
+
+q9_check <- case31 |>
+  count(q9, q9_r, name = "n") |>
+  mutate(`Expected 6 - Q9` = 6 - q9,
+         `Matches expected recode` = q9_r == `Expected 6 - Q9`)
+
+q9_check |>
+  kable(caption = "Verification of the Q9 reverse-coded variable")
+```
+
+Only the response categories actually observed in the file are interpreted. In this sample, Q9 contains categories 3 and 4, so the reversed score distinguishes “about right” from “not often enough”; it should not be generalized to unobserved categories without revisiting the coding decision.
+
+## Preliminary Data Examination
+
+```{r}
+employee_items <- c("q3", "q4", "q5", "q6")
+operational_items <- c("q9r", "q10r", "q11r", "q12r", "q31", "q32", "q33", "q34")
+analysis_items <- c(employee_items, operational_items)
+
+descriptive_table <- map_dfr(analysis_items, function(item) {
+  x <- case31[[item]]
+  tibble(
+    Item = item,
+    N = sum(!is.na(x)),
+    Missing = sum(is.na(x)),
+    Mean = mean(x, na.rm = TRUE),
+    SD = sd(x, na.rm = TRUE),
+    Minimum = min(x, na.rm = TRUE),
+    Maximum = max(x, na.rm = TRUE)
+  )
+})
+
+descriptive_table |>
+  mutate(across(c(Mean, SD), ~ round(.x, 2))) |>
+  kable(caption = "Descriptive statistics for CFA indicators")
+```
+
+```{r}
+frequency_table <- map_dfr(analysis_items, function(item) {
+  case31 |>
+    count(Response = .data[[item]], name = "n", .drop = FALSE) |>
+    mutate(Item = item, Percent = 100 * n / sum(n), .before = 1)
+})
+
+frequency_table |>
+  mutate(Percent = round(Percent, 1)) |>
+  kable(caption = "Indicator frequency distributions")
+```
+
+The frequency and descriptive tables are used to check range, missingness, and sparse categories before estimating the CFA. Q12 no-answer responses are visible as missing values in `q12r`.
+
+## Hypothesized Measurement Model
+
+The hypothesized model allows the two latent factors to correlate. No cross-loadings or correlated residuals are added initially.
+
+```{r}
+measurement_model <- '
+  Employee_Proficiencies =~ q3 + q4 + q5 + q6
+  Operational_Effectiveness =~ q9r + q10r + q11r + q12r + q31 + q32 + q33 + q34
+'
+
+cat(measurement_model)
+```
+
+Because the indicators are ordinal and some are binary, the primary model uses the robust weighted least squares estimator (`WLSMV`). All indicators are declared ordered, and pairwise present data are used so that Q12 no-answer responses do not remove an entire respondent from every statistic.
+
+```{r}
+cfa_fit <- cfa(
+  model = measurement_model,
+  data = case31,
+  ordered = analysis_items,
+  estimator = "WLSMV",
+  missing = "pairwise"
+)
+
+stopifnot(lavInspect(cfa_fit, "converged"))
+```
+
+## CFA Results
+
+### Model Identification and Overall Fit
+
+```{r}
+fit_values <- fitMeasures(cfa_fit)
+
+pick_fit <- function(...) {
+  candidates <- c(...)
+  available <- candidates[candidates %in% names(fit_values)]
+  if (length(available) == 0) return(NA_real_)
+  unname(fit_values[available[1]])
+}
+
+fit_table <- tibble(
+  Measure = c("Chi-square", "Degrees of freedom", "p-value", "CFI", "TLI", "RMSEA", "RMSEA 90% CI lower", "RMSEA 90% CI upper", "SRMR"),
+  Value = c(
+    pick_fit("chisq.scaled", "chisq"),
+    pick_fit("df.scaled", "df"),
+    pick_fit("pvalue.scaled", "pvalue"),
+    pick_fit("cfi.scaled", "cfi.robust", "cfi"),
+    pick_fit("tli.scaled", "tli.robust", "tli"),
+    pick_fit("rmsea.scaled", "rmsea.robust", "rmsea"),
+    pick_fit("rmsea.ci.lower.scaled", "rmsea.ci.lower.robust", "rmsea.ci.lower"),
+    pick_fit("rmsea.ci.upper.scaled", "rmsea.ci.upper.robust", "rmsea.ci.upper"),
+    pick_fit("srmr")
+  )
+)
+
+fit_table |>
+  mutate(Value = round(Value, 3)) |>
+  kable(caption = "CFA model-fit statistics")
+```
+
+```{r, results='asis'}
+cfi_value <- fit_table$Value[fit_table$Measure == "CFI"]
+tli_value <- fit_table$Value[fit_table$Measure == "TLI"]
+rmsea_value <- fit_table$Value[fit_table$Measure == "RMSEA"]
+srmr_value <- fit_table$Value[fit_table$Measure == "SRMR"]
+
+fit_statement <- if (
+  cfi_value >= .90 && tli_value >= .90 && rmsea_value <= .08 && srmr_value <= .08
+) {
+  "The principal fit indices meet commonly used minimum guidelines."
+} else {
+  "One or more principal fit indices do not meet commonly used minimum guidelines, so the hypothesized two-factor measurement model requires caution or revision before structural paths are tested."
+}
+
+cat(paste0(
+  "The model produced CFI = ", round(cfi_value, 3),
+  ", TLI = ", round(tli_value, 3),
+  ", RMSEA = ", round(rmsea_value, 3),
+  ", and SRMR = ", round(srmr_value, 3), ". ", fit_statement, "\n"
+))
+```
+
+### Standardized Factor Loadings
+
+```{r}
+loading_table <- parameterEstimates(cfa_fit, standardized = TRUE) |>
+  filter(op == "=~") |>
+  transmute(
+    Factor = lhs,
+    Item = rhs,
+    Estimate = est,
+    SE = se,
+    z = z,
+    p_value = pvalue,
+    Std_all = std.all,
+    Assessment = case_when(
+      abs(Std_all) > 1 ~ "Improper solution (|loading| > 1)",
+      abs(Std_all) >= .70 ~ "Strong",
+      abs(Std_all) >= .50 ~ "Acceptable",
+      TRUE ~ "Concern (< .50)"
+    )
+  )
+
+loading_table |>
+  mutate(across(c(Estimate, SE, z, p_value, Std_all), ~ round(.x, 3))) |>
+  kable(caption = "Unstandardized and standardized factor loadings")
+```
+
+```{r}
+ggplot(loading_table, aes(x = reorder(Item, Std_all), y = Std_all, fill = Factor)) +
+  geom_col(show.legend = FALSE) +
+  geom_hline(yintercept = .50, linetype = "dashed", color = "firebrick") +
+  coord_flip() +
+  facet_wrap(~ Factor, scales = "free_y") +
+  labs(
+    title = "Standardized CFA Factor Loadings",
+    subtitle = "Dashed line marks the .50 guideline",
+    x = NULL,
+    y = "Standardized loading (Std.all)"
+  ) +
+  theme_minimal(base_size = 12)
+```
+
+Loadings below .50 receive special attention because they indicate that the item shares less than 25% of its variance with the construct. A standardized loading greater than 1.00 is also not interpreted as especially strong; it indicates an improper solution (often called a Heywood case) and may be associated with negative residual variance, sparse response categories, or model misspecification. A weak or improper item is not automatically deleted; its wording, distribution, content coverage, and the effect of deletion on construct meaning must also be considered.
+
+### Reliability and Convergent Validity
+
+Cronbach's alpha evaluates internal consistency. Composite reliability uses the standardized CFA loadings and therefore incorporates the measurement model. AVE is the average squared standardized loading and represents the proportion of indicator variance captured by the construct.
+
+```{r}
+employee_alpha <- psych::alpha(
+  as.data.frame(case31[employee_items]),
+  check.keys = FALSE,
+  warnings = FALSE,
+  na.rm = TRUE
+)$total$raw_alpha
+
+operational_alpha <- psych::alpha(
+  as.data.frame(case31[operational_items]),
+  check.keys = FALSE,
+  warnings = FALSE,
+  na.rm = TRUE
+)$total$raw_alpha
+
+calculate_cr_ave <- function(factor_name) {
+  lambda <- loading_table |>
+    filter(Factor == factor_name) |>
+    pull(Std_all)
+  error_variance <- 1 - lambda^2
+
+  tibble(
+    Factor = factor_name,
+    CR = sum(lambda)^2 / (sum(lambda)^2 + sum(error_variance)),
+    AVE = mean(lambda^2)
+  )
+}
+
+reliability_table <- bind_rows(
+  calculate_cr_ave("Employee_Proficiencies"),
+  calculate_cr_ave("Operational_Effectiveness")
+) |>
+  mutate(
+    Cronbach_alpha = c(employee_alpha, operational_alpha),
+    Reliability_result = if_else(CR >= .70 & Cronbach_alpha >= .70, "Meets .70 guideline", "Does not meet .70 guideline"),
+    Convergent_validity = if_else(AVE >= .50, "AVE meets .50 guideline", "AVE below .50")
+  ) |>
+  select(Factor, Cronbach_alpha, CR, AVE, Reliability_result, Convergent_validity)
+
+reliability_table |>
+  mutate(across(c(Cronbach_alpha, CR, AVE), ~ round(.x, 3))) |>
+  kable(caption = "Reliability and convergent-validity assessment")
+```
+
+Convergent validity is supported when the items load strongly on the intended factor and AVE is at least .50. If AVE is below .50 but CR is above .60, some researchers describe the evidence as marginal rather than automatically unacceptable; this exception should be reported cautiously and should not override multiple weak or incorrectly signed loadings.
+
+### Discriminant Validity
+
+```{r}
+factor_correlation_row <- standardizedSolution(cfa_fit) |>
+  filter(
+    op == "~~",
+    (lhs == "Employee_Proficiencies" & rhs == "Operational_Effectiveness") |
+      (lhs == "Operational_Effectiveness" & rhs == "Employee_Proficiencies")
+  ) |>
+  slice(1)
+
+factor_correlation <- factor_correlation_row$est.std
+
+discriminant_table <- reliability_table |>
+  transmute(
+    Factor,
+    AVE,
+    sqrt_AVE = sqrt(AVE),
+    Absolute_factor_correlation = abs(factor_correlation),
+    Fornell_Larcker_result = if_else(
+      sqrt_AVE > Absolute_factor_correlation,
+      "Pass",
+      "Fail"
+    )
+  )
+
+discriminant_table |>
+  mutate(across(c(AVE, sqrt_AVE, Absolute_factor_correlation), ~ round(.x, 3))) |>
+  kable(caption = "Fornell-Larcker discriminant-validity assessment")
+```
+
+The estimated standardized correlation between Employee Proficiencies and Operational Effectiveness is `r round(factor_correlation, 3)`. The constructs demonstrate discriminant validity under the Fornell-Larcker rule only when each square root of AVE is greater than the absolute factor correlation.
+
+### Diagnostic Evidence
+
+Modification indices show where model fit might improve if a currently fixed parameter were freed. They are diagnostic evidence, not instructions to modify the model. Any change must be theoretically defensible and ideally confirmed in a new sample.
+
+```{r}
+mi_table <- modificationIndices(cfa_fit, sort. = TRUE) |>
+  filter(mi >= 10) |>
+  select(lhs, op, rhs, mi, epc, sepc.all) |>
+  slice_head(n = 10)
+
+if (nrow(mi_table) == 0) {
+  tibble(Note = "No modification index was at least 10.") |>
+    kable(caption = "Largest modification indices")
+} else {
+  mi_table |>
+    mutate(across(c(mi, epc, sepc.all), ~ round(.x, 3))) |>
+    kable(caption = "Largest modification indices (MI >= 10)")
+}
+```
+
+The operational indicators are summarized below to support the Step 2 decision. Statistical strength is only one part of the decision: a retained single item or pair must also closely represent the conceptual definition of operational effectiveness. Indicators with standardized loadings above 1.00 are flagged as improper and are not treated as valid candidates simply because their numerical loading is large.
+
+```{r}
+operational_ranking <- loading_table |>
+  filter(Factor == "Operational_Effectiveness") |>
+  mutate(Improper_solution = abs(Std_all) > 1) |>
+  arrange(Improper_solution, desc(abs(Std_all))) |>
+  mutate(Rank = row_number()) |>
+  select(Rank, Item, Std_all, p_value, Improper_solution, Assessment)
+
+operational_ranking |>
+  mutate(across(c(Std_all, p_value), ~ round(.x, 3))) |>
+  kable(caption = "Operational-effectiveness indicators ranked by loading strength")
+```
+
+The response distribution of Q11r is especially important because an item with almost no variation can destabilize a categorical CFA estimate.
+
+```{r}
+case31 |>
+  count(q11r, name = "n") |>
+  mutate(Percent = round(100 * n / sum(n), 1)) |>
+  kable(caption = "Response distribution for Q11r")
+```
+
+### Explicitly Labeled Alternative Model
+
+The hypothesized model provides strong measurement evidence for Employee Proficiencies but poor evidence for Operational Effectiveness. Therefore, a theory-consistent alternative model is estimated using only the four intended Employee Proficiencies indicators. This is not an attempt to improve fit mechanically; it evaluates whether the construct that performed well in the original model forms an acceptable standalone measurement model for use in Step 2.
+
+```{r}
+employee_only_model <- '
+  Employee_Proficiencies =~ q3 + q4 + q5 + q6
+'
+
+employee_only_fit <- cfa(
+  model = employee_only_model,
+  data = case31,
+  ordered = employee_items,
+  estimator = "WLSMV",
+  missing = "pairwise"
+)
+
+stopifnot(lavInspect(employee_only_fit, "converged"))
+
+fit_summary_row <- function(fit, model_name) {
+  fm <- fitMeasures(fit)
+  get_value <- function(...) {
+    candidates <- c(...)
+    available <- candidates[candidates %in% names(fm)]
+    if (length(available) == 0) return(NA_real_)
+    unname(fm[available[1]])
+  }
+
+  tibble(
+    Model = model_name,
+    Chi_square = get_value("chisq.scaled", "chisq"),
+    df = get_value("df.scaled", "df"),
+    CFI = get_value("cfi.scaled", "cfi.robust", "cfi"),
+    TLI = get_value("tli.scaled", "tli.robust", "tli"),
+    RMSEA = get_value("rmsea.scaled", "rmsea.robust", "rmsea"),
+    SRMR = get_value("srmr")
+  )
+}
+
+model_comparison <- bind_rows(
+  fit_summary_row(cfa_fit, "Hypothesized two-factor model"),
+  fit_summary_row(employee_only_fit, "Alternative: Employee Proficiencies only")
+)
+
+model_comparison |>
+  mutate(across(where(is.numeric), ~ round(.x, 3))) |>
+  kable(caption = "Comparison of the hypothesized and explicitly labeled alternative models")
+```
+
+The two rows are descriptive rather than a formal nested chi-square difference test because the alternative model excludes the operational indicators and therefore analyzes a different indicator set.
+
+```{r}
+employee_only_loadings <- parameterEstimates(employee_only_fit, standardized = TRUE) |>
+  filter(op == "=~") |>
+  transmute(
+    Factor = lhs,
+    Item = rhs,
+    Std_all = std.all,
+    p_value = pvalue,
+    Assessment = case_when(
+      abs(Std_all) > 1 ~ "Improper solution",
+      abs(Std_all) >= .70 ~ "Strong",
+      abs(Std_all) >= .50 ~ "Acceptable",
+      TRUE ~ "Concern (< .50)"
+    )
+  )
+
+employee_only_loadings |>
+  mutate(across(c(Std_all, p_value), ~ round(.x, 3))) |>
+  kable(caption = "Standardized loadings for the Employee Proficiencies alternative model")
+```
+
+## Interpretation and Conclusion
+
+```{r, results='asis'}
+employee_results <- reliability_table |>
+  filter(Factor == "Employee_Proficiencies")
+operational_results <- reliability_table |>
+  filter(Factor == "Operational_Effectiveness")
+
+employee_min_loading <- loading_table |>
+  filter(Factor == "Employee_Proficiencies") |>
+  summarise(value = min(abs(Std_all), na.rm = TRUE)) |>
+  pull(value)
+
+operational_min_loading <- loading_table |>
+  filter(Factor == "Operational_Effectiveness") |>
+  summarise(value = min(abs(Std_all), na.rm = TRUE)) |>
+  pull(value)
+
+employee_alt_fit <- model_comparison |>
+  filter(Model == "Alternative: Employee Proficiencies only")
+
+employee_alt_fit_ok <- employee_alt_fit$CFI >= .90 &&
+  employee_alt_fit$TLI >= .90 &&
+  employee_alt_fit$RMSEA <= .08 &&
+  employee_alt_fit$SRMR <= .08
+
+employee_supported <- employee_results$CR >= .70 &&
+  employee_results$AVE >= .50 && employee_min_loading >= .50 &&
+  employee_alt_fit_ok
+operational_supported <- operational_results$CR >= .70 &&
+  operational_results$AVE >= .50 && operational_min_loading >= .50 &&
+  !any(abs(loading_table$Std_all[loading_table$Factor == "Operational_Effectiveness"]) > 1)
+
+proper_operational_candidates <- loading_table |>
+  filter(
+    Factor == "Operational_Effectiveness",
+    abs(Std_all) <= 1
+  ) |>
+  arrange(desc(abs(Std_all)))
+
+strongest_proper_operational_item <- proper_operational_candidates$Item[1]
+strongest_proper_operational_loading <- proper_operational_candidates$Std_all[1]
+
+improper_operational_items <- loading_table |>
+  filter(
+    Factor == "Operational_Effectiveness",
+    abs(Std_all) > 1
+  )
+
+q11_majority_percent <- 100 * max(table(case31$q11r, useNA = "no")) /
+  sum(!is.na(case31$q11r))
+
+cat("### Employee Proficiencies\n\n")
+cat(if (employee_supported) {
+  paste0(
+    "Employee Proficiencies demonstrates acceptable measurement quality under the stated guidelines. ",
+    "Its CR is ", round(employee_results$CR, 3), ", AVE is ",
+    round(employee_results$AVE, 3), ", and its weakest absolute standardized loading is ",
+    round(employee_min_loading, 3), ". The explicitly labeled employee-only alternative model also meets the stated overall-fit guidelines.\n\n"
+  )
+} else {
+  paste0(
+    "Employee Proficiencies does not satisfy every stated measurement guideline. ",
+    "Its CR is ", round(employee_results$CR, 3), ", AVE is ",
+    round(employee_results$AVE, 3), ", and its weakest absolute standardized loading is ",
+    round(employee_min_loading, 3), ". The weak indicators and their wording should be reviewed before Step 2.\n\n"
+  )
+})
+
+cat("### Operational Effectiveness\n\n")
+cat(if (operational_supported) {
+  paste0(
+    "Operational Effectiveness demonstrates acceptable measurement quality under the stated guidelines. ",
+    "Its CR is ", round(operational_results$CR, 3), ", AVE is ",
+    round(operational_results$AVE, 3), ", and its weakest absolute standardized loading is ",
+    round(operational_min_loading, 3), ".\n\n"
+  )
+} else {
+  paste0(
+    "Operational Effectiveness does not satisfy every stated measurement guideline. ",
+    "Its CR is ", round(operational_results$CR, 3), ", AVE is ",
+    round(operational_results$AVE, 3), ", and its weakest absolute standardized loading is ",
+    round(operational_min_loading, 3), ". ",
+    if (nrow(improper_operational_items) > 0) {
+      paste0(
+        paste(improper_operational_items$Item, collapse = ", "),
+        " produced an improper standardized loading above 1.00. For Q11r, ",
+        round(q11_majority_percent, 1),
+        "% of valid responses fall in the same category, so its apparently large loading is not treated as evidence that it is the best indicator. "
+      )
+    } else {
+      ""
+    },
+    "Among the indicators with admissible loadings, ",
+    strongest_proper_operational_item, " has the largest loading (",
+    round(strongest_proper_operational_loading, 3),
+    "). It should be considered for Step 2 only if its wording also provides the strongest theoretical match to operational effectiveness.\n\n"
+  )
+})
+
+cat("### Decision for Step 2\n\n")
+if (employee_supported && !operational_supported) {
+  cat("The evidence supports carrying Employee Proficiencies forward as a latent construct. Operational Effectiveness should not be carried forward in its current multi-item form. For M15, the team should justify either the best single operational indicator as an observed variable or a theoretically coherent pair of sufficiently strong indicators. The structural model should clearly distinguish observed variables from latent variables.\n")
+} else if (employee_supported && operational_supported) {
+  cat("Both constructs meet the stated measurement guidelines and may be carried forward as latent variables, subject to the overall-fit and discriminant-validity results above.\n")
+} else {
+  cat("At least one proposed construct remains inadequate. The team should revise the measurement specification using theory and diagnostic evidence before adding structural relationships in M15.\n")
+}
+```
+
+The final decision is based on the combined evidence rather than a single statistic. Any retained measure must be both empirically defensible and conceptually faithful to the construct.
+
+## References
+
+Anderson, J. C., & Gerbing, D. W. (1988). Structural equation modeling in practice: A review and recommended two-step approach. *Psychological Bulletin, 103*(3), 411-423.
+
+Byrne, B. M. (2016). *Structural equation modeling with AMOS: Basic concepts, applications, and programming* (3rd ed.). Routledge.
+
+Fornell, C., & Larcker, D. F. (1981). Evaluating structural equation models with unobservable variables and measurement error. *Journal of Marketing Research, 18*(1), 39-50.
+
+Hair, J. F., Black, W. C., Babin, B. J., & Anderson, R. E. (2019). *Multivariate data analysis* (8th ed.). Cengage.
+
+Rosseel, Y. (2012). lavaan: An R package for structural equation modeling. *Journal of Statistical Software, 48*(2), 1-36.
+
+## Appendix
+
+### Reproducibility Notes
+
+- Analysis software: R and `lavaan`.
+- Primary estimator: WLSMV for ordered categorical indicators.
+- Missing-data handling: Q12 code 3 is treated as missing; CFA uses pairwise present data under WLSMV.
+- Unit of analysis: one EFCU survey respondent.
+- Source file: original Case 31 SPSS data file.
+- The report contains all recoding, model syntax, fit evaluation, reliability calculations, validity checks, and diagnostic output required to reproduce the assessment.
+
+```{r}
+sessionInfo()
+```
+
+### Publication Links
+
+- [GitHub Repository](https://github.com/gracesen/IBM-6500-M13-Measurement-Model-Assessment-with-Case-31)
+- [GitHub Pages Report](https://gracesen.github.io/IBM-6500-M13-Measurement-Model-Assessment-with-Case-31/)
